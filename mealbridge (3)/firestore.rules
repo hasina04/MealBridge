@@ -1,0 +1,457 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===================== GLOBAL HELPERS =====================
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'banu20986@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        isBootstrappedAdmin() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function getUserDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isVerifiedRole(role) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        getUserDoc(request.auth.uid).role == role &&
+        getUserDoc(request.auth.uid).verificationStatus == 'verified' &&
+        getUserDoc(request.auth.uid).isSuspended == false;
+    }
+
+    // ===================== VALIDATION BLUEPRINTS =====================
+
+    function isValidUserCreate(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'phone', 'role', 'organizationName',
+          'address', 'verificationStatus', 'isAvailable', 'isSuspended',
+          'emailVerified', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'role', 'organizationName',
+          'organizationType', 'address', 'city', 'serviceArea',
+          'verificationDetails', 'verificationDocumentUrl',
+          'ngoRegistrationNumber', 'beneficiaryCount', 'verificationStatus',
+          'verificationNote', 'isAvailable', 'isSuspended', 'emailVerified',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.role in ['donor', 'ngo', 'volunteer'] && // Admin NEVER allowed via client create
+        data.organizationName is string && data.organizationName.size() <= 160 &&
+        data.address is string && data.address.size() <= 300 &&
+        (!('ngoRegistrationNumber' in data) || (data.ngoRegistrationNumber is string && data.ngoRegistrationNumber.size() <= 80)) &&
+        (!('beneficiaryCount' in data) || (data.beneficiaryCount is number && data.beneficiaryCount >= 0 && data.beneficiaryCount <= 1000000)) &&
+        data.verificationStatus == 'pending' &&
+        data.isAvailable is bool &&
+        data.isSuspended == false &&
+        data.emailVerified is bool &&
+        data.createdAt is string && data.updatedAt is string;
+    }
+
+    function isValidAdminUserCreate(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'phone', 'role', 'organizationName',
+          'address', 'verificationStatus', 'isAvailable', 'isSuspended',
+          'emailVerified', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'role', 'organizationName',
+          'organizationType', 'address', 'city', 'serviceArea',
+          'verificationDetails', 'verificationDocumentUrl',
+          'ngoRegistrationNumber', 'beneficiaryCount', 'verificationStatus',
+          'verificationNote', 'isAvailable', 'isSuspended', 'emailVerified',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == request.auth.uid &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.role == 'admin' &&
+        data.organizationName is string && data.organizationName.size() <= 160 &&
+        data.address is string && data.address.size() <= 300 &&
+        data.verificationStatus == 'verified' &&
+        data.isAvailable is bool &&
+        data.isSuspended == false &&
+        data.emailVerified == true &&
+        data.createdAt is string && data.updatedAt is string;
+    }
+
+    function isValidUserProfileUpdate(data) {
+      return data.uid == existing().uid &&
+        data.role == existing().role &&
+        data.verificationStatus == existing().verificationStatus &&
+        data.isSuspended == existing().isSuspended &&
+        data.createdAt == existing().createdAt &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.organizationName is string && data.organizationName.size() <= 160 &&
+        data.address is string && data.address.size() <= 300 &&
+        (!('ngoRegistrationNumber' in data) || (data.ngoRegistrationNumber is string && data.ngoRegistrationNumber.size() <= 80)) &&
+        (!('beneficiaryCount' in data) || (data.beneficiaryCount is number && data.beneficiaryCount >= 0 && data.beneficiaryCount <= 1000000)) &&
+        data.isAvailable is bool &&
+        data.updatedAt is string;
+    }
+
+    function isValidDonation(data) {
+      return data.keys().hasAll([
+          'donationId', 'donorId', 'donorName', 'donorOrganization', 'foodName',
+          'category', 'description', 'quantity', 'quantityUnit', 'availableQuantity',
+          'servings', 'preparationTime', 'foodType', 'storageConditions', 'allergens',
+          'pickupLocation', 'pickupCity', 'availablePickupTime', 'collectionDeadline',
+          'deliveryOptions', 'instructions', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'donationId', 'donorId', 'donorName', 'donorOrganization', 'foodName',
+          'category', 'description', 'imageUrl', 'quantity', 'quantityUnit',
+          'availableQuantity', 'servings', 'preparationTime', 'foodType',
+          'storageConditions', 'allergens', 'pickupLocation', 'pickupCity',
+          'availablePickupTime', 'collectionDeadline', 'deliveryOptions',
+          'instructions', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.donationId) &&
+        isValidId(data.donorId) &&
+        data.foodName is string && data.foodName.size() > 0 && data.foodName.size() <= 160 &&
+        data.category in ['Cooked meals', 'Rice and grains', 'Bakery items', 'Fruits', 'Vegetables', 'Packaged food', 'Other'] &&
+        data.description is string && data.description.size() <= 1500 &&
+        data.quantity is number && data.quantity > 0 &&
+        data.availableQuantity is number && data.availableQuantity >= 0 && data.availableQuantity <= data.quantity &&
+        data.servings is number && data.servings > 0 &&
+        data.foodType in ['Vegetarian', 'Vegan', 'Non-Vegetarian', 'Mixed'] &&
+        data.storageConditions is string && data.storageConditions.size() <= 300 &&
+        data.allergens is string && data.allergens.size() <= 300 &&
+        data.pickupLocation is string && data.pickupLocation.size() <= 300 &&
+        data.deliveryOptions is list && data.deliveryOptions.size() > 0 && data.deliveryOptions.size() <= 3 &&
+        data.deliveryOptions.hasOnly(['donor_delivery', 'ngo_pickup', 'volunteer_delivery']) &&
+        data.status in ['Available', 'Requested', 'Accepted', 'Ready for Pickup', 'Picked Up', 'In Transit', 'Delivered', 'Completed', 'Cancelled', 'Expired'] &&
+        data.createdAt is string && data.updatedAt is string;
+    }
+
+    function isValidRequest(data) {
+      return data.keys().hasAll([
+          'requestId', 'donationId', 'donorId', 'receiverId', 'receiverName',
+          'receiverOrganization', 'requestedQuantity', 'allocatedQuantity',
+          'requestedServings', 'fulfilmentMethod', 'donorConfirmedMethod',
+          'receiverConfirmedMethod', 'notes', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'donationId', 'donorId', 'receiverId', 'receiverName',
+          'receiverOrganization', 'requestedQuantity', 'allocatedQuantity',
+          'requestedServings', 'fulfilmentMethod', 'donorConfirmedMethod',
+          'receiverConfirmedMethod', 'notes', 'status', 'rejectionReason',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requestId) &&
+        isValidId(data.donationId) &&
+        isValidId(data.donorId) &&
+        isValidId(data.receiverId) &&
+        data.requestedQuantity is number && data.requestedQuantity > 0 &&
+        data.allocatedQuantity is number && data.allocatedQuantity >= 0 &&
+        data.fulfilmentMethod in ['donor_delivery', 'ngo_pickup', 'volunteer_delivery'] &&
+        data.notes is string && data.notes.size() <= 600 &&
+        data.status in ['Pending', 'Accepted', 'Rejected', 'Ready for Pickup', 'Picked Up', 'In Transit', 'Delivered', 'Completed', 'Cancelled'];
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().hasAll([
+          'feedbackId', 'userId', 'userName', 'userOrganization', 'userRole',
+          'donationId', 'requestId', 'overallRating', 'foodQualityRating',
+          'communicationRating', 'deliveryRating', 'platformRating', 'category',
+          'comment', 'verifiedTransaction', 'editableUntil', 'resolutionStatus',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'feedbackId', 'userId', 'userName', 'userOrganization', 'userRole',
+          'donationId', 'requestId', 'deliveryId', 'overallRating', 'foodQualityRating',
+          'communicationRating', 'deliveryRating', 'platformRating', 'category',
+          'comment', 'imageUrl', 'verifiedTransaction', 'editableUntil',
+          'adminResponse', 'resolutionStatus', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.feedbackId) &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.overallRating is number && data.overallRating >= 1 && data.overallRating <= 5 &&
+        data.foodQualityRating is number && data.foodQualityRating >= 1 && data.foodQualityRating <= 5 &&
+        data.communicationRating is number && data.communicationRating >= 1 && data.communicationRating <= 5 &&
+        data.deliveryRating is number && data.deliveryRating >= 1 && data.deliveryRating <= 5 &&
+        data.platformRating is number && data.platformRating >= 1 && data.platformRating <= 5 &&
+        data.category in ['General', 'Food Quality', 'Delivery', 'User Experience', 'Technical Issue', 'Suggestion', 'Complaint'] &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 2000 &&
+        data.verifiedTransaction == true &&
+        data.resolutionStatus in ['Open', 'In Review', 'Resolved'];
+    }
+
+    // ===================== COLLECTION RULES =====================
+
+    // Admin registry (trusted claims, bootstrapped verified owner, or existing admin)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(adminId) && isSignedIn() && (
+        request.auth.token.admin == true ||
+        isBootstrappedAdmin() ||
+        isAdmin()
+      ) &&
+      incoming().keys().hasAll(['uid', 'email', 'createdAt']) &&
+      incoming().keys().hasOnly(['uid', 'email', 'createdAt', 'grantedBy', 'name']) &&
+      incoming().uid == adminId &&
+      incoming().email is string && incoming().email.size() > 0 && incoming().email.size() <= 160 &&
+      incoming().createdAt is string;
+      allow delete: if isAdmin() && adminId != request.auth.uid;
+    }
+
+    // Users (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidId(userId) && (
+        isValidUserCreate(incoming()) ||
+        (isAdmin() && isValidAdminUserCreate(incoming()))
+      );
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        (request.auth.uid == userId && isValidUserProfileUpdate(incoming()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'organizationName', 'organizationType', 'address',
+            'city', 'serviceArea', 'verificationDetails', 'verificationDocumentUrl',
+            'ngoRegistrationNumber', 'beneficiaryCount', 'isAvailable', 'updatedAt'
+          ])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // Public anonymized aggregate directory counts via settings/public or impact_records
+    match /settings/{settingId} {
+      allow get: if true;
+      allow list: if true;
+      allow write: if isAdmin();
+    }
+
+    // Donations
+    match /donations/{donationId} {
+      allow get, list: if isSignedIn();
+      allow create: if isValidId(donationId) &&
+        isVerifiedRole('donor') &&
+        incoming().donorId == request.auth.uid &&
+        incoming().status == 'Available' &&
+        incoming().availableQuantity == incoming().quantity &&
+        isValidDonation(incoming());
+      allow update: if isValidId(donationId) && isSignedIn() && (
+        isAdmin() ||
+        (existing().donorId == request.auth.uid &&
+          isValidDonation(incoming()) &&
+          incoming().donorId == existing().donorId &&
+          incoming().createdAt == existing().createdAt &&
+          !(existing().status in ['Completed', 'Cancelled'])
+        )
+      );
+      allow delete: if false;
+    }
+
+    // Requests (Creation by verified NGO; atomic acceptance handled by Cloud Functions or verified donor transaction)
+    match /requests/{requestId} {
+      allow get: if isSignedIn() && (
+        isAdmin() ||
+        existing().donorId == request.auth.uid ||
+        existing().receiverId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.donorId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(requestId) &&
+        incoming().receiverId == request.auth.uid &&
+        incoming().status == 'Pending' &&
+        incoming().allocatedQuantity == 0 &&
+        isValidRequest(incoming()) &&
+        isVerifiedRole('ngo') &&
+        exists(/databases/$(database)/documents/donations/$(incoming().donationId)) &&
+        get(/databases/$(database)/documents/donations/$(incoming().donationId)).data.donorId == incoming().donorId &&
+        get(/databases/$(database)/documents/donations/$(incoming().donationId)).data.status in ['Available', 'Requested'] &&
+        get(/databases/$(database)/documents/donations/$(incoming().donationId)).data.availableQuantity >= incoming().requestedQuantity;
+      allow update: if isValidId(requestId) && isSignedIn() && isValidRequest(incoming()) && (
+        isAdmin() ||
+        (existing().donorId == request.auth.uid &&
+          incoming().donorId == existing().donorId &&
+          incoming().receiverId == existing().receiverId &&
+          incoming().donationId == existing().donationId &&
+          incoming().createdAt == existing().createdAt &&
+          !(existing().status in ['Completed', 'Cancelled', 'Rejected'])) ||
+        (existing().receiverId == request.auth.uid &&
+          incoming().donorId == existing().donorId &&
+          incoming().receiverId == existing().receiverId &&
+          incoming().donationId == existing().donationId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+          incoming().status in ['Cancelled', 'Completed'])
+      );
+      allow delete: if false;
+    }
+
+    // Deliveries (Volunteers can view Pending tasks when verified & available, or their assigned tasks)
+    match /deliveries/{deliveryId} {
+      allow get: if isSignedIn() && (
+        isAdmin() ||
+        existing().donorId == request.auth.uid ||
+        existing().receiverId == request.auth.uid ||
+        existing().volunteerId == request.auth.uid ||
+        (existing().deliveryStatus == 'Pending' && isVerifiedRole('volunteer'))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.donorId == request.auth.uid ||
+        resource.data.receiverId == request.auth.uid ||
+        resource.data.volunteerId == request.auth.uid ||
+        (resource.data.deliveryStatus == 'Pending' && isVerifiedRole('volunteer'))
+      );
+      // Created & OTP-updated via Cloud Functions (Admin SDK) to guarantee OTP security
+      allow create: if false;
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        // Volunteer updating transit status after pickup confirmation
+        (existing().volunteerId == request.auth.uid &&
+          existing().pickupConfirmedAt is string &&
+          !(existing().deliveryStatus in ['Completed', 'Cancelled']) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'updatedAt']) &&
+          incoming().deliveryStatus in ['In Transit', 'Delivered'])
+      );
+      allow delete: if false;
+    }
+
+    // Private OTP Vault: NEVER accessible from client SDK (Cloud Functions Admin SDK only)
+    match /delivery_otps/{deliveryId} {
+      allow read, write: if false;
+    }
+
+    // Feedback (Publicly readable Community Voices; writes strictly by verified transaction participants)
+    match /feedback/{feedbackId} {
+      allow get, list: if true;
+      allow create: if isValidId(feedbackId) &&
+        isSignedIn() &&
+        incoming().userId == request.auth.uid &&
+        isValidFeedback(incoming()) &&
+        exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+        get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.status == 'Completed' &&
+        (
+          get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.donorId == request.auth.uid ||
+          get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.receiverId == request.auth.uid ||
+          (incoming().deliveryId is string &&
+            exists(/databases/$(database)/documents/deliveries/$(incoming().deliveryId)) &&
+            get(/databases/$(database)/documents/deliveries/$(incoming().deliveryId)).data.volunteerId == request.auth.uid)
+        );
+      allow update: if isValidId(feedbackId) && isSignedIn() && isValidFeedback(incoming()) && (
+        // Author editing own feedback without changing ratings identity/transaction links
+        (existing().userId == request.auth.uid &&
+          incoming().userId == existing().userId &&
+          incoming().requestId == existing().requestId &&
+          incoming().donationId == existing().donationId &&
+          incoming().verifiedTransaction == existing().verifiedTransaction &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'overallRating', 'foodQualityRating', 'communicationRating',
+            'deliveryRating', 'platformRating', 'category', 'comment', 'updatedAt'
+          ])) ||
+        // Admin responding to feedback (NEVER allowed to modify user ratings!)
+        (isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'adminResponse', 'resolutionStatus', 'updatedAt'
+          ]))
+      );
+      allow delete: if false;
+    }
+
+    // Notifications (User-scoped read & mark-read; created by system/participants/functions)
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create: if isValidId(notificationId) && isSignedIn() &&
+        incoming().keys().hasAll(['notificationId', 'userId', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        incoming().isRead == false &&
+        incoming().title is string && incoming().title.size() <= 160 &&
+        incoming().message is string && incoming().message.size() <= 600;
+      allow update: if isValidId(notificationId) && isSignedIn() &&
+        existing().userId == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']) &&
+        incoming().isRead is bool;
+      allow delete: if false;
+    }
+
+    // Impact Records (Publicly readable metrics; written by Cloud Functions or completed NGO/Donor confirmation)
+    match /impact_records/{impactId} {
+      allow get, list: if true;
+      allow create: if isValidId(impactId) && isSignedIn() &&
+        exists(/databases/$(database)/documents/requests/$(incoming().requestId)) &&
+        (
+          get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.receiverId == request.auth.uid ||
+          get(/databases/$(database)/documents/requests/$(incoming().requestId)).data.donorId == request.auth.uid ||
+          isAdmin()
+        );
+      allow update, delete: if false;
+    }
+
+    // Listing Safety Reports
+    match /reports/{reportId} {
+      allow get, list: if isSignedIn() && (isAdmin() || resource.data.reporterId == request.auth.uid);
+      allow create: if isValidId(reportId) && isSignedIn() &&
+        incoming().reporterId == request.auth.uid &&
+        incoming().status == 'Open' &&
+        incoming().reason is string && incoming().reason.size() > 0 && incoming().reason.size() <= 160 &&
+        incoming().details is string && incoming().details.size() >= 5 && incoming().details.size() <= 1500;
+      allow update: if isAdmin();
+      allow delete: if false;
+    }
+
+    // Contact Messages
+    match /contact_messages/{messageId} {
+      allow get, list, update: if isAdmin();
+      allow create: if isValidId(messageId) &&
+        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 120 &&
+        incoming().email is string && incoming().email.size() > 0 && incoming().email.size() <= 160 &&
+        incoming().subject is string && incoming().subject.size() > 0 && incoming().subject.size() <= 160 &&
+        incoming().message is string && incoming().message.size() > 0 && incoming().message.size() <= 2000 &&
+        incoming().status == 'New';
+      allow delete: if false;
+    }
+
+    // Admin Audit Logs
+    match /admin_logs/{logId} {
+      allow get, list, create: if isAdmin();
+      allow update, delete: if false;
+    }
+  }
+}

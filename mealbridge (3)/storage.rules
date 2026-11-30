@@ -1,0 +1,46 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (request.auth.token.email == 'banu20986@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isImageUnder5MB() {
+      return request.resource != null &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isDocOrImageUnder5MB() {
+      return request.resource != null &&
+        request.resource.size < 5 * 1024 * 1024 &&
+        (request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+         request.resource.contentType == 'application/pdf');
+    }
+
+    // Donation food photographs
+    match /donations/{userId}/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId && isImageUnder5MB();
+    }
+
+    // Verification documents (restricted to owner and admin)
+    match /verifications/{userId}/{fileName} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow write: if isSignedIn() && request.auth.uid == userId && isDocOrImageUnder5MB();
+    }
+
+    // Feedback photo attachments (publicly visible in Community Voices)
+    match /feedback/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && request.auth.uid == userId && isImageUnder5MB();
+    }
+  }
+}

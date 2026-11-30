@@ -1,0 +1,6 @@
+{
+  "name": "MEALBRIDGE",
+  "description": "Connecting Surplus. Nourishing Lives. A community food redistribution platform connecting surplus food donors with verified NGOs and delivery volunteers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
